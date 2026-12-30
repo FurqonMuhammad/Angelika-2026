@@ -367,7 +367,7 @@ const bookMax=t=>TPL[t].f.books||0;
 /* draw one slide; k = scale (1 = full Instagram size) */
 async function paint(cv,s,i,n,fmt,k=1){
   const F=FMT[fmt],tp=TPL[s.t]||TPL.say,p=PAL[s.p]||PAL.violet,bk=(s.books||[]).slice(0,bookMax(s.t)).map(K).filter(Boolean);
-  await FONTS;await Promise.all(bk.map(async b=>{const u=coverSrc(b);b._im=u?await load(u):null}));const im=s.img?await load(s.img):null;
+  await FONTS;await Promise.all(bk.map(async b=>{const u=coverSrc(b);b._im=u&&!(NOREMOTE&&/^https?:/i.test(u))?await load(u):null}));const im=s.img&&!(NOREMOTE&&/^https?:/i.test(s.img))?await load(s.img):null;
   cv.width=Math.round(F.W*k);cv.height=Math.round(F.H*k);const c=cv.getContext('2d');c.scale(k,k);c.imageSmoothingQuality='high';R_(c,0,0,F.W,F.H,p.bg);
   const B={x:80,y:F.t+68,w:920};B.h=F.b-62-B.y;
   tp.d(c,s,p,B,F,bk,im);
@@ -623,20 +623,25 @@ async function zip(fs){ /* plain ZIP, no library needed */
 }
 function dl(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),6e4)}
 const slugOf=x=>x.normalize('NFKD').replace(/[^\w]+/g,'-').replace(/^-|-$/g,'').toLowerCase().slice(0,40)||'post';
+let NOREMOTE=false;
+const within=(p,ms)=>Promise.race([p,new Promise((_,j)=>setTimeout(()=>j('timeout'),ms))]);
+const blobOf=cv=>new Promise((r,j)=>{try{cv.toBlob(r,'image/png')}catch(e){try{const u=cv.toDataURL('image/png');fetch(u).then(x=>x.blob()).then(r,j)}catch(e2){j(e2)}}});
+async function drawSafe(cv,sd,i,n,fmt){
+  try{NOREMOTE=false;await within(paint(cv,sd,i,n,fmt,1),20000);return{b:await within(blobOf(cv),15000),plain:false}}
+  catch(e){NOREMOTE=true;try{await within(paint(cv,sd,i,n,fmt,1),20000);return{b:await within(blobOf(cv),15000),plain:true}}catch(e2){return{b:null,plain:true}}finally{NOREMOTE=false}}}
 async function exportSlides(idx){
-  const me=++run,base=slugOf(cur.n)+'-'+S.fmt,data=structuredClone(sl),fmt=S.fmt;
-  [...$('exL').children].forEach(i=>URL.revokeObjectURL(i.src));files=[];$('exL').innerHTML=$('exB').innerHTML='';$('exp').showModal();
+  let plainN=0;const me=++run,base=slugOf(cur.n)+'-'+S.fmt,data=structuredClone(sl),fmt=S.fmt;
+  $('exNote')?.remove();[...$('exL').children].forEach(i=>URL.revokeObjectURL(i.src));files=[];$('exL').innerHTML=$('exB').innerHTML='';$('exp').showModal();
   const cv=document.createElement('canvas');
   for(const i of idx){
-    $('exT').textContent=`Drawing ${files.length+1} of ${idx.length}`;await paint(cv,data[i],i,data.length,fmt,1);
-    let b=null;try{b=await new Promise((r,j)=>{try{cv.toBlob(r,'image/png')}catch(e){j(e)}})}catch(e){if(me!==run||!$('exp').open)return;$('exT').textContent='Could not save this slide';$('exL').innerHTML='<p>One cover picture comes from the internet and blocks saving. Open Admin → Edit that book → upload the cover image, then try again.</p>';return}
+    $('exT').textContent=`Drawing ${files.length+1} of ${idx.length}`;const res=await drawSafe(cv,data[i],i,data.length,fmt),b=res.b;if(res.plain)plainN++;
     if(me!==run||!$('exp').open)return;
-    if(!b){$('exT').textContent='This phone ran out of memory. Save one slide at a time.';return}
+    if(!b){$('exT').textContent='Could not save this slide';$('exL').innerHTML='<p>Your browser blocked saving. Open the HTML file directly in Chrome or Edge (not inside SharePoint/Teams preview) and try again.</p>';return}
     const f=new File([b],`${base}-${String(i+1).padStart(2,'0')}.png`,{type:'image/png'});files.push(f);
     const m=new Image;m.src=URL.createObjectURL(f);m.alt=`Slide ${i+1}`;$('exL').append(m);
   }
   const fs=files,can=navigator.canShare?.({files:fs});
-  $('exT').textContent=`${fs.length} picture${fs.length>1?'s':''} ready, ${FMT[fmt].W} × ${FMT[fmt].H}`;
+  $('exT').textContent=`${fs.length} picture${fs.length>1?'s':''} ready, ${FMT[fmt].W} × ${FMT[fmt].H}`;if(plainN)$('exL').insertAdjacentHTML('beforebegin','<small id="exNote">Some covers are internet links that block saving, so they show as title cards. Upload those covers in Admin → Edit to fix.</small>');
   $('exB').innerHTML=(can?'<button class="hot" id="shr">Share or save to photos</button>':'')+`<button class="go" id="dwn">${fs.length>1?'Download as ZIP':'Download'}</button>`;
   if(can)$('shr').onclick=async()=>{try{await navigator.share({files:fs})}catch(e){if(e.name!=='AbortError')toast('Sharing did not work. Press and hold a picture instead.')}};
   $('dwn').onclick=async()=>fs.length>1?dl(await zip(fs),base+'.zip'):dl(fs[0],fs[0].name);
